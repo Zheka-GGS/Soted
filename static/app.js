@@ -1,18 +1,9 @@
 const INDEX_URL = 'https://scp-data.tedivm.com/data/scp/items/index.json';
 const CONTENT_BASE = 'https://scp-data.tedivm.com/data/scp/items/';
-const YT_INSTANCES = [
-  'https://invidious.nerdvpn.de',
-  'https://invidious.f5.si',
-  'https://iv.melmac.space',
-  'https://invidious.jing.rocks',
-  'https://yewtu.be',
-];
 
 let INDEX = null;
 let INDEX_LOADING = null;
 const CONTENT_CACHE = {};
-const OPEN_CARDS = new Set();
-const YT_CACHE = {};
 
 const state = { page:1, perPage:24, sort:'number', order:'asc', q:'', series:'', cls:'' };
 
@@ -98,16 +89,16 @@ function sortedItems(list){
 }
 
 async function loadStats(){
-  await loadIndex();
+  try { await loadIndex(); } catch(e){}
   const el = document.getElementById('stats');
-  if (el) el.textContent = `REGISTERED OBJECTS: ${INDEX.length} // ACCESS: RESTRICTED`;
+  if (el) el.textContent = INDEX ? `REGISTERED OBJECTS: ${INDEX.length} // ACCESS: RESTRICTED` : 'Loading registry…';
 }
 
 async function loadSeries(){
-  await loadIndex();
+  try { await loadIndex(); } catch(e){}
   const sel = document.getElementById('series');
   if (!sel) return;
-  const series = [...new Set(INDEX.map(m=>m.series).filter(Boolean))].sort();
+  const series = INDEX ? [...new Set(INDEX.map(m=>m.series).filter(Boolean))].sort() : [];
   series.forEach(s=>{
     const o = document.createElement('option');
     o.value = s; o.textContent = s;
@@ -116,7 +107,15 @@ async function loadSeries(){
 }
 
 async function loadItems(){
-  await loadIndex();
+  const grid = document.getElementById('grid');
+  const pagination = document.getElementById('pagination');
+  try {
+    await loadIndex();
+  } catch(e){
+    if(grid) grid.innerHTML = '<p style="grid-column:1/-1;text-align:center;color:var(--red-bright)">Failed to load registry data. Check your internet connection.</p>';
+    if(pagination) pagination.innerHTML = '';
+    return;
+  }
   const list = sortedItems(filteredItems());
   const total = list.length;
   const pages = Math.max(1, Math.ceil(total / state.perPage));
@@ -133,98 +132,111 @@ function renderGrid(items){
   if (!items.length){ grid.innerHTML = '<p style="grid-column:1/-1;text-align:center;color:var(--muted)">Nothing found.</p>'; return; }
   items.forEach(m=>{
     const card = document.createElement('div');
-    card.className = 'card' + (OPEN_CARDS.has(m.link)?' expanded':'');
+    card.className = 'card';
     const cls = classFromTags(m.tags);
     card.innerHTML = `
-      <div class="card-head">
-        ${cls?`<span class="card-class">${escapeHtml(cls)}</span>`:''}
-        <div class="card-num">${escapeHtml(m.scp||m.link)}</div>
-        <div class="card-title">${escapeHtml(m.title||'')}</div>
-        <div class="card-meta"><span>★ ${m.rating??'—'}</span><span>${(m.created_at||'').slice(0,10)}</span></div>
-        <div class="card-tags">${(m.tags||[]).slice(0,4).map(t=>`<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>
-      </div>
-      <div class="card-detail" style="display:none;"></div>
-      <button class="card-toggle" aria-label="Expand dossier">▾</button>
+      ${cls?`<span class="card-class">${escapeHtml(cls)}</span>`:''}
+      <div class="card-num">${escapeHtml(m.scp||m.link)}</div>
+      <div class="card-title">${escapeHtml(m.title||'')}</div>
+      <div class="card-meta"><span>★ ${m.rating??'—'}</span><span>${(m.created_at||'').slice(0,10)}</span></div>
+      <div class="card-tags">${(m.tags||[]).slice(0,4).map(t=>`<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>
     `;
-    card.querySelector('.card-toggle').addEventListener('click', (e)=>{
-      e.stopPropagation();
-      toggleCard(card, m.link);
-    });
-    card.addEventListener('click', (e)=>{
-      if (e.target.classList.contains('card-toggle')||e.target.closest('.card-toggle')) return;
-      toggleCard(card, m.link);
-    });
+    card.addEventListener('click', ()=>openItem(m.link));
     grid.appendChild(card);
-    if (OPEN_CARDS.has(m.link)) expandCard(card, m);
   });
 }
 
-async function toggleCard(card, link){
-  if (OPEN_CARDS.has(link)){ collapseCard(card); OPEN_CARDS.delete(link); }
-  else { OPEN_CARDS.add(link); await expandCard(card, await getMeta(link)); }
-}
-
-async function getMeta(link){
-  await loadIndex();
-  return INDEX.find(m=> (m.link||'').toLowerCase() === String(link).toLowerCase()) || {};
-}
-
-async function expandCard(card, m){
-  const detail = card.querySelector('.card-detail');
-  if (detail.innerHTML.trim()){ detail.style.display = 'block'; card.classList.add('expanded'); return; }
-  detail.innerHTML = '<div style="padding:10px;color:var(--muted);font-size:12px;">Loading dossier…</div>';
-  detail.style.display = 'block';
-  card.classList.add('expanded');
-  try {
-    let content = {};
-    const cf = m.content_file;
-    if (cf) {
-      try {
-        const cdata = await loadContent(cf);
-        content = findContentItem(cdata, m.link);
-      } catch(e){ content = {error: String(e)}; }
-    }
-    const merged = Object.assign({}, m, content);
-    if (!merged.tags) merged.tags = m.tags||[];
-    const cls = classFromTags(merged.tags);
-    const raw = merged.raw_content || '';
-    const images = (merged.images||[]).filter(Boolean);
-    const imgHtml = images.length ? `<div class="content-images" style="margin:10px 0;display:flex;flex-wrap:wrap;gap:8px;">${images.map(u=>`<img src="${escapeAttr(u)}" style="max-width:160px;max-height:160px;border:1px solid var(--border);object-fit:cover;">`).join('')}</div>` : '';
-    detail.innerHTML = `
-      <div class="dossier" style="padding:10px 12px 12px;">
-        <div class="field"><span class="k">NUMBER:</span><span>${escapeHtml(merged.scp||'')}</span></div>
-        <div class="field"><span class="k">CLASS:</span><span>${escapeHtml(cls||'—')}</span></div>
-        <div class="field"><span class="k">RATING:</span><span>${merged.rating??'—'}</span></div>
-        <div class="field"><span class="k">SERIES:</span><span>${escapeHtml(merged.series||'')}</span></div>
-        <div class="field"><span class="k">CREATED:</span><span>${escapeHtml(merged.created_at||'')}</span></div>
-        <div class="field"><span class="k">AUTHOR:</span><span>${escapeHtml(merged.creator||merged.created_by||'')}</span></div>
-        <div class="field"><span class="k">TAGS:</span><span>${(merged.tags||[]).map(escapeHtml).join(', ')}</span></div>
-        ${merged.url?`<div class="field"><span class="k">SOURCE:</span><span><a href="${escapeAttr(merged.url)}" target="_blank" style="color:var(--amber)">open on wiki</a></span></div>`:''}
-      </div>
-      ${imgHtml}
-      <div class="content">${raw||'<p style="color:var(--muted)">Content not available in the database. <a href="'+escapeAttr(merged.url||'')+'" target="_blank" style="color:var(--amber)">Open on SCP Wiki</a></p>'}</div>
-      <div style="margin-top:10px;"><button class="dl-btn" data-link="${escapeAttr(m.link)}">⬇ DOWNLOAD DOCX</button></div>
-    `;
-    detail.querySelector('.dl-btn').addEventListener('click', (e)=>{
-      e.stopPropagation();
-      downloadDocx(merged);
-    });
-  } catch(e){
-    detail.innerHTML = '<p style="padding:10px;color:var(--red-bright)">Load error.</p>';
+function renderPagination(totalPages, cur){
+  const pagination = document.getElementById('pagination');
+  pagination.innerHTML = '';
+  const mk = (label, p, disabled=false, active=false)=>{
+    const b = document.createElement('button');
+    b.textContent = label;
+    if (disabled) b.disabled = true;
+    if (active) b.classList.add('active');
+    b.addEventListener('click', ()=>{ state.page = p; loadItems(); });
+    return b;
+  };
+  pagination.appendChild(mk('◀', Math.max(1,cur-1), cur<=1));
+  const windowSize = 7;
+  let start = Math.max(1, cur - 3);
+  let end = Math.min(totalPages, start + windowSize - 1);
+  start = Math.max(1, end - windowSize + 1);
+  for (let i=start;i<=end;i++){
+    pagination.appendChild(mk(String(i), i, false, i===cur));
   }
+  pagination.appendChild(mk('▶', Math.min(totalPages,cur+1), cur>=totalPages));
 }
 
-function collapseCard(card){
-  OPEN_CARDS.delete(card.dataset.link||'');
-  const detail = card.querySelector('.card-detail');
-  if (detail) detail.style.display = 'none';
-  card.classList.remove('expanded');
+async function openItem(link){
+  try { await loadIndex(); } catch(e){
+    alert('Unable to load data. Please check your internet connection.');
+    return;
+  }
+  const meta = INDEX.find(m=> (m.link||'').toLowerCase() === String(link).toLowerCase()) || {};
+  let content = {};
+  const cf = meta.content_file;
+  if (cf) {
+    try {
+      const cdata = await loadContent(cf);
+      content = findContentItem(cdata, link);
+    } catch(e){ content = {error: String(e)}; }
+  }
+  const merged = Object.assign({}, meta, content);
+  if (!merged.tags) merged.tags = meta.tags||[];
+  const cls = classFromTags(merged.tags);
+  const raw = merged.raw_content || '';
+  const images = (merged.images||[]).filter(Boolean);
+  const imgHtml = images.length ? `<div class="content-images" style="margin:10px 0;display:flex;flex-wrap:wrap;gap:8px;">${images.map(u=>`<img src="${escapeAttr(u)}" style="max-width:160px;max-height:160px;border:1px solid var(--border);object-fit:cover;">`).join('')}</div>` : '';
+
+  const modal = document.createElement('div');
+  modal.className = 'modal open';
+  modal.innerHTML = `
+    <div class="modal-backdrop"></div>
+    <div class="modal-panel">
+      <button class="modal-close">✕</button>
+      <div class="modal-body">
+        <h2>${escapeHtml(merged.scp||merged.link||link)} ${cls?`— ${cls}`:''}</h2>
+        <p style="color:var(--muted);font-style:italic">${escapeHtml(merged.title||'')}</p>
+        <div class="dossier">
+          <div class="field"><span class="k">NUMBER:</span><span>${escapeHtml(merged.scp||'')}</span></div>
+          <div class="field"><span class="k">CLASS:</span><span>${escapeHtml(cls||'—')}</span></div>
+          <div class="field"><span class="k">RATING:</span><span>${merged.rating??'—'}</span></div>
+          <div class="field"><span class="k">SERIES:</span><span>${escapeHtml(merged.series||'')}</span></div>
+          <div class="field"><span class="k">CREATED:</span><span>${escapeHtml(merged.created_at||'')}</span></div>
+          <div class="field"><span class="k">AUTHOR:</span><span>${escapeHtml(merged.creator||merged.created_by||'')}</span></div>
+          <div class="field"><span class="k">TAGS:</span><span>${(merged.tags||[]).map(escapeHtml).join(', ')}</span></div>
+          ${merged.url?`<div class="field"><span class="k">SOURCE:</span><span><a href="${escapeAttr(merged.url)}" target="_blank" style="color:var(--amber)">open on wiki</a></span></div>`:''}
+        </div>
+        ${imgHtml}
+        <div class="content">${raw||'<p style="color:var(--muted)">Content not available in the database. <a href="'+escapeAttr(merged.url||'')+'" target="_blank" style="color:var(--amber)">Open on SCP Wiki</a></p>'}</div>
+        <div class="modal-actions">
+          <button class="dl-btn">⬇ DOWNLOAD DOCX</button>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  const closeBtn = modal.querySelector('.modal-close');
+  const backdrop = modal.querySelector('.modal-backdrop');
+  const doClose = ()=>{ modal.remove(); };
+  closeBtn.addEventListener('click', doClose);
+  backdrop.addEventListener('click', doClose);
+
+  modal.querySelector('.dl-btn').addEventListener('click', ()=>{
+    downloadDocx(merged);
+  });
 }
 
-// YouTube video cards
+function closeAllModals(){
+  document.querySelectorAll('.modal.open').forEach(m=>m.remove());
+}
+
+// YouTube
 async function ytFetch(instance, path){
   const ctrl = new AbortController();
-  const t = setTimeout(()=>ctrl.abort(), 6000);
+  const t = setTimeout(()=>ctrl.abort(), 7000);
   try {
     const res = await fetch(instance + path, { signal: ctrl.signal, headers:{Accept:'application/json'} });
     return await res.json();
@@ -233,7 +245,17 @@ async function ytFetch(instance, path){
 
 async function searchYtInvidious(q){
   const path = '/api/v1/search?q=' + encodeURIComponent(q) + '&type=video';
-  for (const inst of YT_INSTANCES) {
+  const instances = [
+    'https://invidious.nerdvpn.de',
+    'https://invidious.f5.si',
+    'https://iv.melmac.space',
+    'https://invidious.jing.rocks',
+    'https://yewtu.be',
+    'https://pipedapi.kavin.rocks',
+    'https://pipedapi.adminforge.de',
+    'https://pipedapi.reallyaweso.me',
+  ];
+  for (const inst of instances) {
     try {
       const data = await ytFetch(inst, path);
       if (data && Array.isArray(data.items)) return data.items.map(v=>({
@@ -277,7 +299,7 @@ async function searchYt(){
   const resEl = document.getElementById('ytResults');
   const fallback = document.getElementById('ytEmbedFallback');
   if (!q){ resEl.innerHTML=''; fallback.style.display='none'; return; }
-  resEl.innerHTML = '<div style="color:var(--muted);padding:10px;">Searching…</div>';
+  resEl.innerHTML = '<div style="color:var(--muted);padding:10px;">Searching video services…</div>';
   fallback.style.display='none';
   try {
     let items = await searchYtInvidious(q);
@@ -304,27 +326,37 @@ async function searchYt(){
 }
 
 function openYt(id, title){
-  const modal = document.getElementById('ytModal');
-  const player = document.getElementById('ytPlayer');
-  player.innerHTML = `<iframe src="https://www.youtube.com/embed/${escapeAttr(id)}?autoplay=1" allowfullscreen allow="autoplay; encrypted-media" style="width:100%;height:100%;border:0;"></iframe>`;
-  modal.classList.add('open');
-  document.getElementById('ytPlayerTitle').textContent = escapeHtml(title);
-}
-
-function closeYt(){
-  document.getElementById('ytModal').classList.remove('open');
-  document.getElementById('ytPlayer').innerHTML='';
+  closeAllModals();
+  const modal = document.createElement('div');
+  modal.className = 'modal open';
+  modal.innerHTML = `
+    <div class="modal-backdrop"></div>
+    <div class="modal-panel yt-panel">
+      <button class="modal-close">✕</button>
+      <div id="ytPlayerTitle" style="font-family:var(--display);font-size:16px;color:var(--red-bright);letter-spacing:2px;margin-bottom:10px;">${escapeHtml(title)}</div>
+      <div id="ytPlayer" style="position:relative;padding-bottom:56.25%;height:0;">
+        <iframe src="https://www.youtube.com/embed/${escapeAttr(id)}?autoplay=1" allowfullscreen allow="autoplay; encrypted-media" style="position:absolute;inset:0;width:100%;height:100%;border:0;"></iframe>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+  modal.querySelector('.modal-close').addEventListener('click', ()=>modal.remove());
+  modal.querySelector('.modal-backdrop').addEventListener('click', ()=>modal.remove());
 }
 
 // Tabs
 document.addEventListener('DOMContentLoaded', ()=>{
   document.querySelectorAll('.tab').forEach(btn=>{
     btn.addEventListener('click', ()=>{
+      closeAllModals();
       document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));
       btn.classList.add('active');
       document.querySelectorAll('.tabpane').forEach(p=>p.classList.remove('active'));
       const el = document.getElementById('tab-'+btn.dataset.tab);
-      if (el) el.classList.add('active');
+      if (el){
+        el.classList.add('active');
+        el.scrollIntoView({behavior:'smooth', block:'start'});
+      }
     });
   });
   const applyBtn = document.getElementById('apply');
@@ -350,18 +382,15 @@ document.addEventListener('DOMContentLoaded', ()=>{
   if (ytAdd) ytAdd.addEventListener('click', ()=>{
     const id = ytId.value.trim();
     if (!id) return;
-    const m = id.match(/(?:v=|be\/|embed\/)([\w-]{11})/);
-    const vid = m ? m[1] : id;
+    const m2 = id.match(/(?:v=|be\/|embed\/)([\w-]{11})/);
+    const vid = m2 ? m2[1] : id;
     openYt(vid, 'YouTube video');
     ytId.value='';
   });
 
-  // yt modal close
-  const ytClose = document.getElementById('ytClose');
-  const ytBackdrop = document.getElementById('ytBackdrop');
-  if (ytClose) ytClose.addEventListener('click', closeYt);
-  if (ytBackdrop) ytBackdrop.addEventListener('click', closeYt);
-  document.addEventListener('keydown', e=>{ if(e.key==='Escape'){ closeYt(); } });
+  document.addEventListener('keydown', e=>{
+    if(e.key==='Escape'){ closeAllModals(); }
+  });
 
   loadSeries(); loadStats(); loadItems();
 });
