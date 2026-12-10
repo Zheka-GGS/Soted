@@ -1,78 +1,310 @@
-:root {
-  --bg: #0a0a0a;
-  --bg2: #111111;
-  --panel: #161616;
-  --border: #2a2a2a;
-  --red: #b30000;
-  --red-bright: #ff2a2a;
-  --amber: #ffb000;
-  --text: #d6d6d6;
-  --muted: #7a7a7a;
-  --mono: "Share Tech Mono", "Courier New", monospace;
-  --display: "Oswald", "Arial Narrow", sans-serif;
-  --serif: "Special Elite", "Courier New", serif;
+const INDEX_URL = 'https://scp-data.tedivm.com/data/scp/items/index.json';
+const CONTENT_BASE = 'https://scp-data.tedivm.com/data/scp/items/';
+
+let INDEX = null;
+let INDEX_LOADING = null;
+const CONTENT_CACHE = {};
+
+const state = { page:1, perPage:24, sort:'number', order:'asc', q:'', series:'', cls:'' };
+
+const $ = (s)=>document.querySelector(s);
+
+function classFromTags(tags){
+  const classes = ['safe','euclid','keter','thaumiel','neutralized','explained','archon','apollyon'];
+  for (const t of (tags||[])) {
+    const low = String(t).toLowerCase();
+    if (classes.includes(low)) return low.toUpperCase();
+  }
+  return '';
 }
 
-* { box-sizing: border-box; }
-html, body { margin:0; padding:0; background:var(--bg); color:var(--text); font-family:var(--mono); }
-body { min-height:100vh; }
-
-.scanlines {
-  pointer-events:none; position:fixed; inset:0; z-index:9999;
-  background: repeating-linear-gradient(to bottom, rgba(255,255,255,0.03) 0px, rgba(255,255,255,0.03) 1px, transparent 1px, transparent 3px);
-  mix-blend-mode: overlay;
+async function loadIndex(){
+  if (INDEX) return INDEX;
+  if (INDEX_LOADING) return INDEX_LOADING;
+  INDEX_LOADING = (async ()=>{
+    const res = await fetch(INDEX_URL);
+    const data = await res.json();
+    INDEX = Object.values(data).map(m=>{
+      if (!m.link) m.link = (m.scp||'').toLowerCase();
+      return m;
+    });
+    return INDEX;
+  })();
+  return INDEX_LOADING;
 }
 
-.topbar { background:#000; border-bottom:3px solid var(--red); }
-.topbar-inner { display:flex; align-items:center; justify-content:space-between; padding:12px 24px; flex-wrap:wrap; gap:12px; }
-.brand { display:flex; align-items:center; gap:14px; }
-.logo { width:54px; height:54px; border:2px solid var(--red); display:flex; align-items:center; justify-content:center; font-family:var(--display); font-weight:700; font-size:26px; color:var(--red-bright); background:#1a0000; letter-spacing:2px; }
-.brand-title { font-family:var(--display); font-size:20px; letter-spacing:3px; color:#fff; }
-.brand-sub { font-size:11px; letter-spacing:4px; color:var(--muted); }
-.clearance { font-size:11px; letter-spacing:2px; color:var(--amber); border:1px solid var(--amber); padding:6px 10px; background:rgba(255,176,0,0.08); }
-.warning-strip { background:var(--red); color:#fff; text-align:center; padding:6px; font-size:12px; letter-spacing:2px; font-weight:700; }
+async function loadContent(filename){
+  if (!filename) return {};
+  if (CONTENT_CACHE[filename]) return CONTENT_CACHE[filename];
+  const res = await fetch(CONTENT_BASE + filename);
+  const data = await res.json();
+  CONTENT_CACHE[filename] = data;
+  return data;
+}
 
-.container { max-width:1280px; margin:0 auto; padding:24px; }
+function findContentItem(cdata, link){
+  const l = String(link).toLowerCase();
+  if (cdata[link]) return cdata[link];
+  if (cdata[l]) return cdata[l];
+  for (const k in cdata) {
+    if (String(k).toLowerCase() === l) return cdata[k];
+  }
+  return {};
+}
 
-.hero { text-align:center; padding:32px 0 16px; border-bottom:1px dashed var(--border); margin-bottom:20px; }
-.hero h1 { font-family:var(--display); font-size:42px; letter-spacing:6px; color:#fff; margin:0 0 8px; }
-.hero-sub { color:var(--muted); font-size:14px; letter-spacing:1px; }
-.stats { margin-top:12px; font-size:12px; color:var(--amber); letter-spacing:2px; }
+function filteredItems(){
+  if (!INDEX) return [];
+  const q = state.q.toLowerCase();
+  return INDEX.filter(m=>{
+    if (q) {
+      const hay = (m.title||'')+' '+(m.scp||'')+' '+(m.tags||[]).join(' ');
+      if (!hay.toLowerCase().includes(q)) return false;
+    }
+    if (state.series && m.series !== state.series) return false;
+    if (state.cls) {
+      const tags = (m.tags||[]).map(t=>String(t).toLowerCase());
+      if (!tags.includes(state.cls)) return false;
+    }
+    return true;
+  });
+}
 
-.controls { background:var(--panel); border:1px solid var(--border); padding:16px; margin-bottom:20px; }
-.control-row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
-.control-row input, .control-row select { background:#000; color:var(--text); border:1px solid var(--border); padding:8px 10px; font-family:var(--mono); font-size:13px; flex:1; min-width:140px; }
-.control-row button { background:var(--red); color:#fff; border:none; padding:8px 18px; font-family:var(--display); letter-spacing:2px; cursor:pointer; }
-.control-row button:hover { background:var(--red-bright); }
+function sortedItems(list){
+  const arr = list.slice();
+  arr.sort((a,b)=>{
+    let va, vb;
+    if (state.sort === 'date') { va = a.created_at||''; vb = b.created_at||''; }
+    else if (state.sort === 'name') { va = (a.title||a.scp||'').toLowerCase(); vb = (b.title||b.scp||'').toLowerCase(); }
+    else { va = a.scp_number??0; vb = b.scp_number??0; }
+    if (va < vb) return state.order==='asc' ? -1 : 1;
+    if (va > vb) return state.order==='asc' ? 1 : -1;
+    return 0;
+  });
+  return arr;
+}
 
-.grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px,1fr)); gap:16px; }
-.card { background:var(--panel); border:1px solid var(--border); padding:14px; cursor:pointer; transition:transform .15s, border-color .15s; position:relative; overflow:hidden; }
-.card:hover { transform:translateY(-3px); border-color:var(--red); }
-.card::before { content:""; position:absolute; top:0; left:0; right:0; height:3px; background:var(--red); }
-.card-num { font-family:var(--display); font-size:22px; color:var(--red-bright); letter-spacing:2px; }
-.card-title { font-size:13px; color:#fff; margin:6px 0 8px; min-height:32px; }
-.card-meta { font-size:11px; color:var(--muted); display:flex; justify-content:space-between; }
-.card-tags { margin-top:8px; display:flex; flex-wrap:wrap; gap:4px; }
-.tag { font-size:10px; padding:2px 6px; border:1px solid var(--border); color:var(--muted); }
-.card-class { position:absolute; top:8px; right:8px; font-size:10px; letter-spacing:1px; color:var(--amber); }
+async function loadStats(){
+  await loadIndex();
+  const el = document.getElementById('stats');
+  if (el) el.textContent = `REGISTERED OBJECTS: ${INDEX.length} // ACCESS: RESTRICTED`;
+}
 
-.pagination { display:flex; justify-content:center; gap:8px; margin:24px 0; flex-wrap:wrap; }
-.pagination button { background:#000; color:var(--text); border:1px solid var(--border); padding:6px 12px; cursor:pointer; font-family:var(--mono); }
-.pagination button.active { background:var(--red); border-color:var(--red); color:#fff; }
-.pagination button:disabled { opacity:.4; cursor:not-allowed; }
+async function loadSeries(){
+  await loadIndex();
+  const sel = document.getElementById('series');
+  if (!sel) return;
+  const series = [...new Set(INDEX.map(m=>m.series).filter(Boolean))].sort();
+  series.forEach(s=>{
+    const o = document.createElement('option');
+    o.value = s; o.textContent = s;
+    sel.appendChild(o);
+  });
+}
 
-.modal { position:fixed; inset:0; display:none; z-index:10000; }
-.modal.open { display:block; }
-.modal-backdrop { position:absolute; inset:0; background:rgba(0,0,0,0.85); }
-.modal-panel { position:relative; max-width:900px; margin:40px auto; background:var(--panel); border:2px solid var(--red); max-height:85vh; overflow:auto; padding:24px; }
-.modal-close { position:absolute; top:8px; right:12px; background:none; border:none; color:var(--red-bright); font-size:22px; cursor:pointer; }
-.modal-body h2 { font-family:var(--display); color:var(--red-bright); letter-spacing:3px; }
-.modal-body .dossier { border:1px solid var(--border); padding:12px; margin:12px 0; background:#0d0d0d; }
-.modal-body .field { display:flex; gap:8px; margin:4px 0; font-size:13px; }
-.modal-body .field .k { color:var(--amber); min-width:160px; }
-.modal-body .content { margin-top:16px; line-height:1.6; font-size:14px; }
-.modal-body .content img { max-width:100%; }
-.modal-body .content p { margin:8px 0; }
-.modal-body .content strong { color:var(--red-bright); }
+async function loadItems(){
+  await loadIndex();
+  const list = sortedItems(filteredItems());
+  const total = list.length;
+  const pages = Math.max(1, Math.ceil(total / state.perPage));
+  if (state.page > pages) state.page = pages;
+  const start = (state.page-1)*state.perPage;
+  const pageItems = list.slice(start, start+state.perPage);
+  renderGrid(pageItems);
+  renderPagination(pages, state.page);
+}
 
-.footer { text-align:center; padding:20px; color:var(--muted); font-size:11px; border-top:1px solid var(--border); margin-top:40px; }
+function renderGrid(items){
+  const grid = document.getElementById('grid');
+  grid.innerHTML = '';
+  if (!items.length){ grid.innerHTML = '<p style="grid-column:1/-1;text-align:center;color:var(--muted)">Nothing found.</p>'; return; }
+  items.forEach(m=>{
+    const card = document.createElement('div');
+    card.className = 'card';
+    const cls = classFromTags(m.tags);
+    card.innerHTML = `
+      ${cls?`<span class="card-class">${escapeHtml(cls)}</span>`:''}
+      <div class="card-num">${escapeHtml(m.scp||m.link)}</div>
+      <div class="card-title">${escapeHtml(m.title||'')}</div>
+      <div class="card-meta"><span>★ ${m.rating??'—'}</span><span>${(m.created_at||'').slice(0,10)}</span></div>
+      <div class="card-tags">${(m.tags||[]).slice(0,4).map(t=>`<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>
+    `;
+    card.addEventListener('click', ()=>openItem(m.link));
+    grid.appendChild(card);
+  });
+}
+
+function renderPagination(totalPages, cur){
+  const pagination = document.getElementById('pagination');
+  pagination.innerHTML = '';
+  const mk = (label, p, disabled=false, active=false)=>{
+    const b = document.createElement('button');
+    b.textContent = label;
+    if (disabled) b.disabled = true;
+    if (active) b.classList.add('active');
+    b.addEventListener('click', ()=>{ state.page = p; loadItems(); });
+    return b;
+  };
+  pagination.appendChild(mk('◀', Math.max(1,cur-1), cur<=1));
+  const windowSize = 7;
+  let start = Math.max(1, cur - 3);
+  let end = Math.min(totalPages, start + windowSize - 1);
+  start = Math.max(1, end - windowSize + 1);
+  for (let i=start;i<=end;i++){
+    pagination.appendChild(mk(String(i), i, false, i===cur));
+  }
+  pagination.appendChild(mk('▶', Math.min(totalPages,cur+1), cur>=totalPages));
+}
+
+async function openItem(link){
+  const modal = document.getElementById('modal');
+  const body = document.getElementById('modalBody');
+  body.innerHTML = 'Loading dossier…';
+  modal.classList.add('open');
+  try {
+    await loadIndex();
+    const meta = INDEX.find(m=> (m.link||'').toLowerCase() === String(link).toLowerCase()) || {};
+    let content = {};
+    const cf = meta.content_file;
+    if (cf) {
+      try {
+        const cdata = await loadContent(cf);
+        content = findContentItem(cdata, link);
+      } catch(e){ content = {error: String(e)}; }
+    }
+    const merged = Object.assign({}, meta, content);
+    if (!merged.tags) merged.tags = meta.tags||[];
+    const cls = classFromTags(merged.tags);
+    const raw = merged.raw_content || '';
+    body.innerHTML = `
+      <h2>${escapeHtml(merged.scp||merged.link||link)} ${cls?`— ${cls}`:''}</h2>
+      <p style="color:var(--muted);font-style:italic">${escapeHtml(merged.title||'')}</p>
+      <div class="dossier">
+        <div class="field"><span class="k">NUMBER:</span><span>${escapeHtml(merged.scp||'')}</span></div>
+        <div class="field"><span class="k">CLASS:</span><span>${escapeHtml(cls||'—')}</span></div>
+        <div class="field"><span class="k">RATING:</span><span>${merged.rating??'—'}</span></div>
+        <div class="field"><span class="k">SERIES:</span><span>${escapeHtml(merged.series||'')}</span></div>
+        <div class="field"><span class="k">CREATED:</span><span>${escapeHtml(merged.created_at||'')}</span></div>
+        <div class="field"><span class="k">AUTHOR:</span><span>${escapeHtml(merged.creator||merged.created_by||'')}</span></div>
+        <div class="field"><span class="k">TAGS:</span><span>${(merged.tags||[]).map(escapeHtml).join(', ')}</span></div>
+        ${merged.url?`<div class="field"><span class="k">SOURCE:</span><span><a href="${escapeAttr(merged.url)}" target="_blank" style="color:var(--amber)">open on wiki</a></span></div>`:''}
+      </div>
+      <div class="content">${merged.raw_content||'<p>Content unavailable.</p>'}</div>
+      <div class="modal-actions">
+        <button id="dlDocx">⬇ DOWNLOAD DOCX</button>
+      </div>
+    `;
+    document.getElementById('dlDocx').addEventListener('click', ()=>downloadDocx(merged));
+  } catch(e){
+    body.innerHTML = '<p>Load error.</p>';
+  }
+}
+
+function closeItem(){ document.getElementById('modal').classList.remove('open'); }
+document.addEventListener('DOMContentLoaded', ()=>{
+  const mc = document.getElementById('modalClose');
+  if (mc) mc.addEventListener('click', closeItem);
+  const mb = document.getElementById('modalBackdrop');
+  if (mb) mb.addEventListener('click', closeItem);
+});
+document.addEventListener('keydown', e=>{ if(e.key==='Escape') closeItem(); });
+
+function downloadDocx(m){
+  if (typeof docx === 'undefined') { alert('docx library not loaded'); return; }
+  const { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell } = docx;
+  const doc = new Document({});
+  doc.addHeading(String(m.scp||m.link||'SCP'), 0);
+  doc.addParagraph(new Paragraph({ children: [new TextRun({ text: m.title||'', italics: true })] }));
+  const rows = [
+    ['Number', m.scp],
+    ['Class', classFromTags(m.tags)],
+    ['Rating', m.rating],
+    ['Series', m.series],
+    ['Created', m.created_at],
+    ['Author', m.creator||m.created_by],
+    ['Tags', (m.tags||[]).join(', ')],
+    ['Source', m.url],
+  ];
+  const table = new Table({
+    rows: rows.map(([k,v])=> new TableRow({
+      children: [new TableCell({children:[new Paragraph(k)]}), new TableCell({children:[new Paragraph(String(v??''))]})]
+    }))
+  });
+  try { doc.addTable(table); } catch(e) {}
+  const text = htmlToText(m.raw_content||'');
+  doc.addHeading('Dossier Content', 1);
+  text.split('\n').forEach(line=>{
+    if (line.trim()) doc.addParagraph(new Paragraph(line.trim()));
+  });
+  Packer.toBlob(doc).then(blob=>{
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${(m.scp||'scp').replace(/\s+/g,'_')}.docx`;
+    a.click();
+  }).catch(err=>{ console.error(err); alert('Generation error'); });
+}
+
+function htmlToText(html){
+  html = String(html||'').replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, '');
+  html = html.replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n').replace(/<\/div>/gi, '\n');
+  html = html.replace(/<[^>]+>/g, '');
+  const ta = document.createElement('textarea');
+  ta.innerHTML = html;
+  const text = ta.value;
+  const out = [];
+  let blank = false;
+  for (const ln of text.split('\n')) {
+    const t = ln.trim();
+    if (!t) { if (!blank) out.push(''); blank = true; }
+    else { out.push(t); blank = false; }
+  }
+  return out.join('\n');
+}
+
+// Tabs
+document.addEventListener('DOMContentLoaded', ()=>{
+  document.querySelectorAll('.tab').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));
+      btn.classList.add('active');
+      document.querySelectorAll('.tabpane').forEach(p=>p.classList.remove('active'));
+      const el = document.getElementById('tab-'+btn.dataset.tab);
+      if (el) el.classList.add('active');
+    });
+  });
+  const applyBtn = document.getElementById('apply');
+  if (applyBtn) applyBtn.addEventListener('click', ()=>{
+    state.q = document.getElementById('search').value.trim();
+    state.sort = document.getElementById('sort').value;
+    state.order = document.getElementById('order').value;
+    state.series = document.getElementById('series').value;
+    state.cls = document.getElementById('classFilter').value;
+    state.page = 1;
+    loadItems();
+  });
+  const searchInput = document.getElementById('search');
+  if (searchInput) searchInput.addEventListener('keydown', e=>{ if(e.key==='Enter') document.getElementById('apply').click(); });
+
+  const ytSearchBtn = document.getElementById('ytSearch');
+  if (ytSearchBtn) ytSearchBtn.addEventListener('click', searchYt);
+  const ytQuery = document.getElementById('ytQuery');
+  if (ytQuery) ytQuery.addEventListener('keydown', e=>{ if(e.key==='Enter') searchYt(); });
+
+  loadSeries(); loadStats(); loadItems();
+});
+
+function searchYt(){
+  const q = document.getElementById('ytQuery').value.trim();
+  if (!q) return;
+  const iframe = document.getElementById('ytSearchFrame');
+  if (iframe) iframe.src = 'https://www.youtube.com/embed?listType=search&list=' + encodeURIComponent(q);
+}
+
+function escapeHtml(s){ return String(s??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function escapeAttr(s){ return escapeHtml(s); }
+
+// load docx.js
+(function(){
+  const s = document.createElement('script');
+  s.src = 'https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js';
+  document.head.appendChild(s);
+})();

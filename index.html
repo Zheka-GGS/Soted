@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SCP FOUNDATION — CLASSIFIED DATABASE</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Special+Elite&family=Oswald:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css?v=4">
+</head>
+<body>
+<div class="scanlines"></div>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <div class="logo">SCP</div>
+      <div class="brand-text">
+        <div class="brand-title">FOUNDATION DATABASE</div>
+        <div class="brand-sub">SECURE. CONTAIN. PROTECT.</div>
+      </div>
+    </div>
+    <div class="clearance">CLEARANCE LEVEL 4</div>
+  </div>
+  <div class="warning-strip">⚠ CLASSIFIED INFORMATION — UNAUTHORIZED ACCESS WILL BE TRACKED, LOCATED AND DETAINED ⚠</div>
+</header>
+
+<nav class="tabs">
+  <button class="tab active" data-tab="registry">ENTITY REGISTRY</button>
+  <button class="tab" data-tab="youtube">VIDEO ARCHIVE</button>
+</nav>
+
+<main class="container">
+  <section id="tab-registry" class="tabpane active">
+    <section class="hero">
+      <h1>ANOMALOUS ENTITY REGISTRY</h1>
+      <p class="hero-sub">Catalog of objects, entities and artifacts contained by the SCP Foundation.</p>
+      <div class="stats" id="stats">Loading registry…</div>
+    </section>
+
+    <section class="controls">
+      <div class="control-row">
+        <input type="search" id="search" placeholder="Search by name, number, tag…" autocomplete="off">
+        <select id="sort">
+          <option value="number">By number</option>
+          <option value="name">By name</option>
+          <option value="date">By date</option>
+        </select>
+        <select id="order">
+          <option value="asc">Ascending</option>
+          <option value="desc">Descending</option>
+        </select>
+        <select id="classFilter">
+          <option value="">All classes</option>
+          <option value="safe">Safe</option>
+          <option value="euclid">Euclid</option>
+          <option value="keter">Keter</option>
+          <option value="thaumiel">Thaumiel</option>
+          <option value="neutralized">Neutralized</option>
+          <option value="explained">Explained</option>
+        </select>
+        <select id="series">
+          <option value="">All series</option>
+        </select>
+        <button id="apply">APPLY</button>
+      </div>
+    </section>
+
+    <section class="grid" id="grid"></section>
+    <div class="pagination" id="pagination"></div>
+  </section>
+
+  <section id="tab-youtube" class="tabpane">
+    <section class="hero">
+      <h1>SCP VIDEO ARCHIVE</h1>
+      <p class="hero-sub">Search and view video materials related to SCP Foundation objects.</p>
+    </section>
+    <section class="controls">
+      <div class="control-row">
+        <input type="search" id="ytQuery" placeholder="Search YouTube videos…" autocomplete="off">
+        <button id="ytSearch">SEARCH</button>
+      </div>
+    </section>
+    <section class="yt-results" id="ytResults">
+      <iframe id="ytSearchFrame" width="100%" height="500" src="https://www.youtube.com/embed?listType=search&list=SCP+Foundation" title="YouTube search" frameborder="0" allowfullscreen></iframe>
+    </section>
+  </section>
+</main>
+
+<div class="modal" id="modal" aria-hidden="true">
+  <div class="modal-backdrop" id="modalBackdrop"></div>
+  <div class="modal-panel">
+    <button class="modal-close" id="modalClose">✕</button>
+    <div class="modal-body" id="modalBody">Loading dossier…</div>
+  </div>
+</div>
+
+<div class="yt-modal" id="ytModal" aria-hidden="true">
+  <div class="modal-backdrop" id="ytBackdrop"></div>
+  <div class="modal-panel yt-panel">
+    <button class="modal-close" id="ytClose">✕</button>
+    <div id="ytPlayer"></div>
+  </div>
+</div>
+
+<footer class="footer">
+  <p>Data source: SCP Data API (scp-data.tedivm.com). Content licensed CC BY-SA 3.0.</p>
+</footer>
+
+<div id="google_translate_element" style="display:none"></div>
+<script>
+function googleTranslateElementInit() {
+  if (window.google && google.translate) {
+    new google.translate.TranslateElement({pageLanguage:'en', autoDisplay:true, layout: (google.translate.TranslateElement.InlineLayout||{}).SIMPLE}, 'google_translate_element');
+  }
+}
+</script>
+<script src="//translate.google.com/translate_a/element.js?cb=googleTranslateElementInit"></script>
+
+<script src="/static/app.js?v=4"></script>
+</body>
+</html>
