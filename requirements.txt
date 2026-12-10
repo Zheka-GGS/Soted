@@ -1,0 +1,136 @@
+const state = { page:1, perPage:24, sort:'number', order:'asc', q:'', series:'' };
+
+const $ = (s)=>document.querySelector(s);
+const grid = $('#grid');
+const pagination = $('#pagination');
+
+function classFromTags(tags){
+  const classes = ['safe','euclid','keter','thaumiel','neutralized','explained','archon','apollyon'];
+  for (const t of (tags||[])) {
+    const low = t.toLowerCase();
+    if (classes.includes(low)) return low.toUpperCase();
+  }
+  return '';
+}
+
+async function loadSeries(){
+  const res = await fetch('/api/series');
+  const data = await res.json();
+  const sel = $('#series');
+  data.forEach(s=>{
+    const o = document.createElement('option');
+    o.value = s; o.textContent = s;
+    sel.appendChild(o);
+  });
+}
+
+async function loadStats(){
+  const res = await fetch('/api/stats');
+  const d = await res.json();
+  $('#stats').textContent = `ЗАРЕЄСТРОВАНО ОБ'ЄКТІВ: ${d.total} // ДОСТУП: ОБМЕЖЕНИЙ`;
+}
+
+async function loadItems(){
+  const params = new URLSearchParams({
+    page: state.page, per_page: state.perPage, sort: state.sort, order: state.order,
+  });
+  if (state.q) params.set('q', state.q);
+  if (state.series) params.set('series', state.series);
+  const res = await fetch('/api/items?' + params.toString());
+  const data = await res.json();
+  renderGrid(data.items);
+  renderPagination(data);
+}
+
+function renderGrid(items){
+  grid.innerHTML = '';
+  if (!items.length){ grid.innerHTML = '<p style="grid-column:1/-1;text-align:center;color:var(--muted)">Нічого не знайдено.</p>'; return; }
+  items.forEach(m=>{
+    const card = document.createElement('div');
+    card.className = 'card';
+    const cls = classFromTags(m.tags);
+    card.innerHTML = `
+      ${cls?`<span class="card-class">${cls}</span>`:''}
+      <div class="card-num">${escapeHtml(m.scp||m.link)}</div>
+      <div class="card-title">${escapeHtml(m.title||'')}</div>
+      <div class="card-meta"><span>★ ${m.rating??'—'}</span><span>${(m.created_at||'').slice(0,10)}</span></div>
+      <div class="card-tags">${(m.tags||[]).slice(0,4).map(t=>`<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>
+    `;
+    card.addEventListener('click', ()=>openItem(m.link));
+    grid.appendChild(card);
+  });
+}
+
+function renderPagination(data){
+  pagination.innerHTML = '';
+  const total = data.pages;
+  const cur = data.page;
+  const mk = (label, p, disabled=false, active=false)=>{
+    const b = document.createElement('button');
+    b.textContent = label;
+    if (disabled) b.disabled = true;
+    if (active) b.classList.add('active');
+    b.addEventListener('click', ()=>{ state.page = p; loadItems(); });
+    return b;
+  };
+  pagination.appendChild(mk('◀', Math.max(1,cur-1), cur<=1));
+  const windowSize = 7;
+  let start = Math.max(1, cur - 3);
+  let end = Math.min(total, start + windowSize - 1);
+  start = Math.max(1, end - windowSize + 1);
+  for (let i=start;i<=end;i++){
+    pagination.appendChild(mk(String(i), i, false, i===cur));
+  }
+  pagination.appendChild(mk('▶', Math.min(total,cur+1), cur>=total));
+}
+
+async function openItem(link){
+  const modal = $('#modal');
+  const body = $('#modalBody');
+  body.innerHTML = 'Завантаження досьє…';
+  modal.classList.add('open');
+  try {
+    const res = await fetch('/api/item/' + encodeURIComponent(link));
+    const m = await res.json();
+    if (m.error){ body.innerHTML = '<p>Помилка: '+escapeHtml(m.error)+'</p>'; return; }
+    const cls = classFromTags(m.tags);
+    body.innerHTML = `
+      <h2>${escapeHtml(m.scp||m.link)} ${cls?`— ${cls}`:''}</h2>
+      <p style="color:var(--muted);font-style:italic">${escapeHtml(m.title||'')}</p>
+      <div class="dossier">
+        <div class="field"><span class="k">НОМЕР:</span><span>${escapeHtml(m.scp||'')}</span></div>
+        <div class="field"><span class="k">РЕЙТИНГ:</span><span>${m.rating??'—'}</span></div>
+        <div class="field"><span class="k">СЕРІЯ:</span><span>${escapeHtml(m.series||'')}</span></div>
+        <div class="field"><span class="k">СТВОРЕНО:</span><span>${escapeHtml(m.created_at||'')}</span></div>
+        <div class="field"><span class="k">АВТОР:</span><span>${escapeHtml(m.creator||m.created_by||'')}</span></div>
+        <div class="field"><span class="k">ТЕГИ:</span><span>${(m.tags||[]).map(escapeHtml).join(', ')}</span></div>
+        ${m.url?`<div class="field"><span class="k">ДЖЕРЕЛО:</span><span><a href="${escapeAttr(m.url)}" target="_blank" style="color:var(--amber)">відкрити на wiki</a></span></div>`:''}
+      </div>
+      <div class="content">${m.raw_content||'<p>Вміст недоступний.</p>'}</div>
+    `;
+  } catch(e){
+    body.innerHTML = '<p>Помилка завантаження.</p>';
+  }
+}
+
+function closeItem(){ $('#modal').classList.remove('open'); }
+$('#modalClose').addEventListener('click', closeItem);
+$('#modalBackdrop').addEventListener('click', closeItem);
+document.addEventListener('keydown', e=>{ if(e.key==='Escape') closeItem(); });
+
+$('#apply').addEventListener('click', ()=>{
+  state.q = $('#search').value.trim();
+  state.sort = $('#sort').value;
+  state.order = $('#order').value;
+  state.series = $('#series').value;
+  state.page = 1;
+  loadItems();
+});
+$('#search').addEventListener('keydown', e=>{ if(e.key==='Enter') $('#apply').click(); });
+
+function escapeHtml(s){ return String(s??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function escapeAttr(s){ return escapeHtml(s); }
+
+loadSeries();
+loadStats();
+loadItems();
