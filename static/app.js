@@ -1,9 +1,18 @@
 const INDEX_URL = 'https://scp-data.tedivm.com/data/scp/items/index.json';
 const CONTENT_BASE = 'https://scp-data.tedivm.com/data/scp/items/';
+const YT_INSTANCES = [
+  'https://invidious.nerdvpn.de',
+  'https://invidious.f5.si',
+  'https://iv.melmac.space',
+  'https://invidious.jing.rocks',
+  'https://yewtu.be',
+];
 
 let INDEX = null;
 let INDEX_LOADING = null;
 const CONTENT_CACHE = {};
+const OPEN_CARDS = new Set();
+const YT_CACHE = {};
 
 const state = { page:1, perPage:24, sort:'number', order:'asc', q:'', series:'', cls:'' };
 
@@ -17,6 +26,9 @@ function classFromTags(tags){
   }
   return '';
 }
+
+function escapeHtml(s){ return String(s??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function escapeAttr(s){ return escapeHtml(s); }
 
 async function loadIndex(){
   if (INDEX) return INDEX;
@@ -44,8 +56,10 @@ async function loadContent(filename){
 
 function findContentItem(cdata, link){
   const l = String(link).toLowerCase();
-  if (cdata[link]) return cdata[link];
-  if (cdata[l]) return cdata[l];
+  const candidates = [link, l, (l.startsWith('scp-') ? l.slice(4) : 'scp-'+l), String(link).toUpperCase(), String(link).replace('scp-','')];
+  for (const c of candidates) {
+    if (cdata[c]) return cdata[c];
+  }
   for (const k in cdata) {
     if (String(k).toLowerCase() === l) return cdata[k];
   }
@@ -119,66 +133,65 @@ function renderGrid(items){
   if (!items.length){ grid.innerHTML = '<p style="grid-column:1/-1;text-align:center;color:var(--muted)">Nothing found.</p>'; return; }
   items.forEach(m=>{
     const card = document.createElement('div');
-    card.className = 'card';
+    card.className = 'card' + (OPEN_CARDS.has(m.link)?' expanded':'');
     const cls = classFromTags(m.tags);
     card.innerHTML = `
-      ${cls?`<span class="card-class">${escapeHtml(cls)}</span>`:''}
-      <div class="card-num">${escapeHtml(m.scp||m.link)}</div>
-      <div class="card-title">${escapeHtml(m.title||'')}</div>
-      <div class="card-meta"><span>★ ${m.rating??'—'}</span><span>${(m.created_at||'').slice(0,10)}</span></div>
-      <div class="card-tags">${(m.tags||[]).slice(0,4).map(t=>`<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>
+      <div class="card-head">
+        ${cls?`<span class="card-class">${escapeHtml(cls)}</span>`:''}
+        <div class="card-num">${escapeHtml(m.scp||m.link)}</div>
+        <div class="card-title">${escapeHtml(m.title||'')}</div>
+        <div class="card-meta"><span>★ ${m.rating??'—'}</span><span>${(m.created_at||'').slice(0,10)}</span></div>
+        <div class="card-tags">${(m.tags||[]).slice(0,4).map(t=>`<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>
+      </div>
+      <div class="card-detail" style="display:none;"></div>
+      <button class="card-toggle" aria-label="Expand dossier">▾</button>
     `;
-    card.addEventListener('click', ()=>openItem(m.link));
+    card.querySelector('.card-toggle').addEventListener('click', (e)=>{
+      e.stopPropagation();
+      toggleCard(card, m.link);
+    });
+    card.addEventListener('click', (e)=>{
+      if (e.target.classList.contains('card-toggle')||e.target.closest('.card-toggle')) return;
+      toggleCard(card, m.link);
+    });
     grid.appendChild(card);
+    if (OPEN_CARDS.has(m.link)) expandCard(card, m);
   });
 }
 
-function renderPagination(totalPages, cur){
-  const pagination = document.getElementById('pagination');
-  pagination.innerHTML = '';
-  const mk = (label, p, disabled=false, active=false)=>{
-    const b = document.createElement('button');
-    b.textContent = label;
-    if (disabled) b.disabled = true;
-    if (active) b.classList.add('active');
-    b.addEventListener('click', ()=>{ state.page = p; loadItems(); });
-    return b;
-  };
-  pagination.appendChild(mk('◀', Math.max(1,cur-1), cur<=1));
-  const windowSize = 7;
-  let start = Math.max(1, cur - 3);
-  let end = Math.min(totalPages, start + windowSize - 1);
-  start = Math.max(1, end - windowSize + 1);
-  for (let i=start;i<=end;i++){
-    pagination.appendChild(mk(String(i), i, false, i===cur));
-  }
-  pagination.appendChild(mk('▶', Math.min(totalPages,cur+1), cur>=totalPages));
+async function toggleCard(card, link){
+  if (OPEN_CARDS.has(link)){ collapseCard(card); OPEN_CARDS.delete(link); }
+  else { OPEN_CARDS.add(link); await expandCard(card, await getMeta(link)); }
 }
 
-async function openItem(link){
-  const modal = document.getElementById('modal');
-  const body = document.getElementById('modalBody');
-  body.innerHTML = 'Loading dossier…';
-  modal.classList.add('open');
+async function getMeta(link){
+  await loadIndex();
+  return INDEX.find(m=> (m.link||'').toLowerCase() === String(link).toLowerCase()) || {};
+}
+
+async function expandCard(card, m){
+  const detail = card.querySelector('.card-detail');
+  if (detail.innerHTML.trim()){ detail.style.display = 'block'; card.classList.add('expanded'); return; }
+  detail.innerHTML = '<div style="padding:10px;color:var(--muted);font-size:12px;">Loading dossier…</div>';
+  detail.style.display = 'block';
+  card.classList.add('expanded');
   try {
-    await loadIndex();
-    const meta = INDEX.find(m=> (m.link||'').toLowerCase() === String(link).toLowerCase()) || {};
     let content = {};
-    const cf = meta.content_file;
+    const cf = m.content_file;
     if (cf) {
       try {
         const cdata = await loadContent(cf);
-        content = findContentItem(cdata, link);
+        content = findContentItem(cdata, m.link);
       } catch(e){ content = {error: String(e)}; }
     }
-    const merged = Object.assign({}, meta, content);
-    if (!merged.tags) merged.tags = meta.tags||[];
+    const merged = Object.assign({}, m, content);
+    if (!merged.tags) merged.tags = m.tags||[];
     const cls = classFromTags(merged.tags);
     const raw = merged.raw_content || '';
-    body.innerHTML = `
-      <h2>${escapeHtml(merged.scp||merged.link||link)} ${cls?`— ${cls}`:''}</h2>
-      <p style="color:var(--muted);font-style:italic">${escapeHtml(merged.title||'')}</p>
-      <div class="dossier">
+    const images = (merged.images||[]).filter(Boolean);
+    const imgHtml = images.length ? `<div class="content-images" style="margin:10px 0;display:flex;flex-wrap:wrap;gap:8px;">${images.map(u=>`<img src="${escapeAttr(u)}" style="max-width:160px;max-height:160px;border:1px solid var(--border);object-fit:cover;">`).join('')}</div>` : '';
+    detail.innerHTML = `
+      <div class="dossier" style="padding:10px 12px 12px;">
         <div class="field"><span class="k">NUMBER:</span><span>${escapeHtml(merged.scp||'')}</span></div>
         <div class="field"><span class="k">CLASS:</span><span>${escapeHtml(cls||'—')}</span></div>
         <div class="field"><span class="k">RATING:</span><span>${merged.rating??'—'}</span></div>
@@ -188,25 +201,170 @@ async function openItem(link){
         <div class="field"><span class="k">TAGS:</span><span>${(merged.tags||[]).map(escapeHtml).join(', ')}</span></div>
         ${merged.url?`<div class="field"><span class="k">SOURCE:</span><span><a href="${escapeAttr(merged.url)}" target="_blank" style="color:var(--amber)">open on wiki</a></span></div>`:''}
       </div>
-      <div class="content">${merged.raw_content||'<p>Content unavailable.</p>'}</div>
-      <div class="modal-actions">
-        <button id="dlDocx">⬇ DOWNLOAD DOCX</button>
-      </div>
+      ${imgHtml}
+      <div class="content">${raw||'<p style="color:var(--muted)">Content not available in the database. <a href="'+escapeAttr(merged.url||'')+'" target="_blank" style="color:var(--amber)">Open on SCP Wiki</a></p>'}</div>
+      <div style="margin-top:10px;"><button class="dl-btn" data-link="${escapeAttr(m.link)}">⬇ DOWNLOAD DOCX</button></div>
     `;
-    document.getElementById('dlDocx').addEventListener('click', ()=>downloadDocx(merged));
+    detail.querySelector('.dl-btn').addEventListener('click', (e)=>{
+      e.stopPropagation();
+      downloadDocx(merged);
+    });
   } catch(e){
-    body.innerHTML = '<p>Load error.</p>';
+    detail.innerHTML = '<p style="padding:10px;color:var(--red-bright)">Load error.</p>';
   }
 }
 
-function closeItem(){ document.getElementById('modal').classList.remove('open'); }
+function collapseCard(card){
+  OPEN_CARDS.delete(card.dataset.link||'');
+  const detail = card.querySelector('.card-detail');
+  if (detail) detail.style.display = 'none';
+  card.classList.remove('expanded');
+}
+
+// YouTube video cards
+async function ytFetch(instance, path){
+  const ctrl = new AbortController();
+  const t = setTimeout(()=>ctrl.abort(), 6000);
+  try {
+    const res = await fetch(instance + path, { signal: ctrl.signal, headers:{Accept:'application/json'} });
+    return await res.json();
+  } finally { clearTimeout(t); }
+}
+
+async function searchYtInvidious(q){
+  const path = '/api/v1/search?q=' + encodeURIComponent(q) + '&type=video';
+  for (const inst of YT_INSTANCES) {
+    try {
+      const data = await ytFetch(inst, path);
+      if (data && Array.isArray(data.items)) return data.items.map(v=>({
+        id: v.videoId,
+        title: v.title,
+        channel: v.author,
+        duration: v.lengthSeconds,
+        thumbnail: v.videoThumbnail || `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`,
+        url: `https://www.youtube.com/watch?v=${v.videoId}`,
+      }));
+    } catch(e){ continue; }
+  }
+  return null;
+}
+
+function ytCardHtml(v){
+  return `<div class="yt-card">
+    <div class="yt-thumb" style="position:relative;">
+      <img src="${escapeAttr(v.thumbnail)}" alt="">
+      <span class="yt-dur">${formatDur(v.duration)}</span>
+    </div>
+    <div class="yt-info" style="padding:8px;">
+      <div class="yt-title" style="font-size:13px;color:#fff;margin-bottom:3px;">${escapeHtml(v.title)}</div>
+      <div class="yt-meta" style="font-size:10px;color:var(--muted);">${escapeHtml(v.channel||'')} · ${formatDur(v.duration)}</div>
+      <div style="margin-top:8px;">
+        <button class="yt-open" data-id="${escapeAttr(v.id)}" style="background:var(--red);color:#fff;border:none;padding:6px 10px;font-family:inherit;font-size:11px;cursor:pointer;">WATCH</button>
+        <a href="${escapeAttr(v.url)}" target="_blank" style="font-size:11px;color:var(--amber);margin-left:6px;">YouTube</a>
+      </div>
+    </div>
+  </div>`;
+}
+
+function formatDur(s){
+  if (!s) return '';
+  const m = Math.floor(Number(s)/60), sec = Number(s)%60;
+  return `${m}:${String(sec).padStart(2,'0')}`;
+}
+
+async function searchYt(){
+  const q = document.getElementById('ytQuery').value.trim();
+  const resEl = document.getElementById('ytResults');
+  const fallback = document.getElementById('ytEmbedFallback');
+  if (!q){ resEl.innerHTML=''; fallback.style.display='none'; return; }
+  resEl.innerHTML = '<div style="color:var(--muted);padding:10px;">Searching…</div>';
+  fallback.style.display='none';
+  try {
+    let items = await searchYtInvidious(q);
+    if (!items) {
+      resEl.innerHTML = '<div style="color:var(--muted);padding:10px;">Video search service unavailable.</div>';
+      fallback.style.display='block';
+      return;
+    }
+    resEl.innerHTML = '';
+    if (!items.length){ resEl.innerHTML = '<div style="color:var(--muted);padding:10px;">No videos found.</div>'; return; }
+    items.forEach(v=>{
+      const d = document.createElement('div');
+      d.innerHTML = ytCardHtml(v);
+      resEl.appendChild(d.firstElementChild);
+      d.firstElementChild.querySelector('.yt-open').addEventListener('click', (e)=>{
+        e.stopPropagation();
+        openYt(v.id, v.title);
+      });
+    });
+  } catch(e){
+    resEl.innerHTML = '<div style="color:var(--red-bright);padding:10px;">Search error.</div>';
+    fallback.style.display='block';
+  }
+}
+
+function openYt(id, title){
+  const modal = document.getElementById('ytModal');
+  const player = document.getElementById('ytPlayer');
+  player.innerHTML = `<iframe src="https://www.youtube.com/embed/${escapeAttr(id)}?autoplay=1" allowfullscreen allow="autoplay; encrypted-media" style="width:100%;height:100%;border:0;"></iframe>`;
+  modal.classList.add('open');
+  document.getElementById('ytPlayerTitle').textContent = escapeHtml(title);
+}
+
+function closeYt(){
+  document.getElementById('ytModal').classList.remove('open');
+  document.getElementById('ytPlayer').innerHTML='';
+}
+
+// Tabs
 document.addEventListener('DOMContentLoaded', ()=>{
-  const mc = document.getElementById('modalClose');
-  if (mc) mc.addEventListener('click', closeItem);
-  const mb = document.getElementById('modalBackdrop');
-  if (mb) mb.addEventListener('click', closeItem);
+  document.querySelectorAll('.tab').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));
+      btn.classList.add('active');
+      document.querySelectorAll('.tabpane').forEach(p=>p.classList.remove('active'));
+      const el = document.getElementById('tab-'+btn.dataset.tab);
+      if (el) el.classList.add('active');
+    });
+  });
+  const applyBtn = document.getElementById('apply');
+  if (applyBtn) applyBtn.addEventListener('click', ()=>{
+    state.q = document.getElementById('search').value.trim();
+    state.sort = document.getElementById('sort').value;
+    state.order = document.getElementById('order').value;
+    state.series = document.getElementById('series').value;
+    state.cls = document.getElementById('classFilter').value;
+    state.page = 1;
+    loadItems();
+  });
+  const searchInput = document.getElementById('search');
+  if (searchInput) searchInput.addEventListener('keydown', e=>{ if(e.key==='Enter') document.getElementById('apply').click(); });
+
+  const ytSearchBtn = document.getElementById('ytSearch');
+  if (ytSearchBtn) ytSearchBtn.addEventListener('click', searchYt);
+  const ytQuery = document.getElementById('ytQuery');
+  if (ytQuery) ytQuery.addEventListener('keydown', e=>{ if(e.key==='Enter') searchYt(); });
+
+  const ytAdd = document.getElementById('ytAdd');
+  const ytId = document.getElementById('ytId');
+  if (ytAdd) ytAdd.addEventListener('click', ()=>{
+    const id = ytId.value.trim();
+    if (!id) return;
+    const m = id.match(/(?:v=|be\/|embed\/)([\w-]{11})/);
+    const vid = m ? m[1] : id;
+    openYt(vid, 'YouTube video');
+    ytId.value='';
+  });
+
+  // yt modal close
+  const ytClose = document.getElementById('ytClose');
+  const ytBackdrop = document.getElementById('ytBackdrop');
+  if (ytClose) ytClose.addEventListener('click', closeYt);
+  if (ytBackdrop) ytBackdrop.addEventListener('click', closeYt);
+  document.addEventListener('keydown', e=>{ if(e.key==='Escape'){ closeYt(); } });
+
+  loadSeries(); loadStats(); loadItems();
 });
-document.addEventListener('keydown', e=>{ if(e.key==='Escape') closeItem(); });
 
 function downloadDocx(m){
   if (typeof docx === 'undefined') { alert('docx library not loaded'); return; }
@@ -259,48 +417,6 @@ function htmlToText(html){
   }
   return out.join('\n');
 }
-
-// Tabs
-document.addEventListener('DOMContentLoaded', ()=>{
-  document.querySelectorAll('.tab').forEach(btn=>{
-    btn.addEventListener('click', ()=>{
-      document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));
-      btn.classList.add('active');
-      document.querySelectorAll('.tabpane').forEach(p=>p.classList.remove('active'));
-      const el = document.getElementById('tab-'+btn.dataset.tab);
-      if (el) el.classList.add('active');
-    });
-  });
-  const applyBtn = document.getElementById('apply');
-  if (applyBtn) applyBtn.addEventListener('click', ()=>{
-    state.q = document.getElementById('search').value.trim();
-    state.sort = document.getElementById('sort').value;
-    state.order = document.getElementById('order').value;
-    state.series = document.getElementById('series').value;
-    state.cls = document.getElementById('classFilter').value;
-    state.page = 1;
-    loadItems();
-  });
-  const searchInput = document.getElementById('search');
-  if (searchInput) searchInput.addEventListener('keydown', e=>{ if(e.key==='Enter') document.getElementById('apply').click(); });
-
-  const ytSearchBtn = document.getElementById('ytSearch');
-  if (ytSearchBtn) ytSearchBtn.addEventListener('click', searchYt);
-  const ytQuery = document.getElementById('ytQuery');
-  if (ytQuery) ytQuery.addEventListener('keydown', e=>{ if(e.key==='Enter') searchYt(); });
-
-  loadSeries(); loadStats(); loadItems();
-});
-
-function searchYt(){
-  const q = document.getElementById('ytQuery').value.trim();
-  if (!q) return;
-  const iframe = document.getElementById('ytSearchFrame');
-  if (iframe) iframe.src = 'https://www.youtube.com/embed?listType=search&list=' + encodeURIComponent(q);
-}
-
-function escapeHtml(s){ return String(s??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-function escapeAttr(s){ return escapeHtml(s); }
 
 // load docx.js
 (function(){

@@ -56,12 +56,12 @@ body { margin:0; padding:0; background:var(--bg); color:var(--text); font-family
 .card { background:var(--panel); border:1px solid var(--border); padding:12px; cursor:pointer; transition:transform .15s, border-color .15s; position:relative; overflow:hidden; z-index:5; }
 .card:hover { transform:translateY(-3px); border-color:var(--red); z-index:6; }
 .card::before { content:""; position:absolute; top:0; left:0; right:0; height:3px; background:var(--red); z-index:1; }
-.card-num { font-family:var(--display); font-size:20px; color:var(--red-bright); letter-spacing:2px; position:relative; z-index:2; }
-.card-title { font-size:12px; color:#fff; margin:6px 0 8px; min-height:30px; position:relative; z-index:2; }
-.card-meta { font-size:10px; color:var(--muted); display:flex; justify-content:space-between; gap:8px; position:relative; z-index:2; }
+.card-num { font-family:var(--display); font-size:20px; color:var(--red-bright); letter-spacing:2px; position:relative; z-index:2; text-shadow:0 0 8px rgba(255,42,42,0.35); }
+.card-title { font-size:12px; color:#fff; margin:6px 0 8px; min-height:30px; position:relative; z-index:2; text-shadow:0 0 6px rgba(0,0,0,0.6); }
+.card-meta { font-size:10px; color:#bfbfbf; display:flex; justify-content:space-between; gap:8px; position:relative; z-index:2; }
 .card-tags { margin-top:8px; display:flex; flex-wrap:wrap; gap:4px; position:relative; z-index:2; }
-.tag { font-size:9px; padding:2px 5px; border:1px solid var(--border); color:var(--muted); }
-.card-class { position:absolute; top:8px; right:8px; font-size:9px; letter-spacing:1px; color:var(--amber); z-index:2; }
+.tag { font-size:9px; padding:2px 5px; border:1px solid var(--border); color:#bfbfbf; background:#0a0a0a; }
+.card-class { position:absolute; top:8px; right:8px; font-size:9px; letter-spacing:1px; color:var(--amber); z-index:2; text-shadow:0 0 6px rgba(0,0,0,0.6); }
 
 .pagination { display:flex; justify-content:center; gap:6px; margin:20px 0; flex-wrap:wrap; position:relative; z-index:5; }
 .pagination button { background:#000; color:var(--text); border:1px solid var(--border); padding:6px 10px; cursor:pointer; font-family:var(--mono); font-size:12px; }
